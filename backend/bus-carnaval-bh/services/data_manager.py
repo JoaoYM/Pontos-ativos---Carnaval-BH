@@ -1,4 +1,3 @@
-# backend/services/data_manager.py
 from services.gtfs_service import download_and_load_gtfs
 from services.kml_service import fetch_inactive_points
 
@@ -20,20 +19,20 @@ class DataManager:
         return cls._instance
 
     def load_data(self):
-        """Carrega os dados pesados para a memória RAM."""
+        """Loads heavy data into RAM."""
         if self.initialized:
-            print("⚡ Dados já carregados.")
+            print("⚡ Data already loaded.")
             return
 
-        print("🔄 Inicializando DataManager...")
-        # 1. Carregar GTFS
+        print("🔄 Initializing DataManager...")
+        # 1. Load GTFS
         self.stops, self.stop_times, self.trips, self.routes = download_and_load_gtfs()
         
-        # 2. Carregar Pontos Inativos
+        # 2. Load Inactive Points
         self.inactive_points = fetch_inactive_points()
         
         self.initialized = True
-        print("✅ DataManager pronto!")
+        print("✅ DataManager ready!")
 
-# Instância global para ser importada
+# Global instance to be imported
 data_manager = DataManager.get_instance()

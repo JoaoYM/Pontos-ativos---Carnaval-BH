@@ -7,55 +7,53 @@ import os
 
 GTFS_URL = "https://s3.amazonaws.com/mobilibus-uploads/gtfs/GTFSBHTRANS.zip"
 TEMP_DIR = "temp_gtfs_data"
-ZIP_FILENAME = "gtfs_cache.zip" # Nome para salvar o arquivo baixado
+ZIP_FILENAME = "gtfs_cache.zip"
 
 def download_and_load_gtfs():
     """
-    Baixa o GTFS (se não existir localmente), extrai e carrega no Pandas.
+    Downloads GTFS (if not locally cached), extracts, and loads into Pandas.
     """
     
-    # 1. Verifica se já temos o ZIP baixado para não ir na internet à toa
+    # 1. Check if ZIP exists locally
     if not os.path.exists(ZIP_FILENAME):
-        print("⬇️  Baixando arquivo GTFS da AWS...")
+        print("⬇️  Downloading GTFS file from AWS...")
         try:
             response = requests.get(GTFS_URL)
             response.raise_for_status()
-            # Salva o arquivo localmente
             with open(ZIP_FILENAME, 'wb') as f:
                 f.write(response.content)
         except Exception as e:
-            print(f"❌ Erro ao baixar GTFS: {e}")
+            print(f"❌ Error downloading GTFS: {e}")
             raise e
     else:
-        print("📂 Usando GTFS do cache local (sem download).")
+        print("📂 Using local GTFS cache (no download).")
 
-    # 2. Extração e Leitura (igual ao anterior)
+    # 2. Extract and Read
     if not os.path.exists(TEMP_DIR):
         os.makedirs(TEMP_DIR)
 
     try:
-        print("📦 Extraindo arquivos...")
+        print("📦 Extracting files...")
         with zipfile.ZipFile(ZIP_FILENAME, 'r') as z:
             z.extractall(TEMP_DIR)
         
-        print("pandas: Lendo CSVs...")
+        print("pandas: Reading CSVs...")
 
-        # Carregar apenas colunas necessárias para economizar memória RAM
+        # Load only necessary columns to save RAM
         stops = pd.read_csv(f'{TEMP_DIR}/stops.txt', usecols=['stop_id', 'stop_name', 'stop_lat', 'stop_lon'])
         stop_times = pd.read_csv(f'{TEMP_DIR}/stop_times.txt', usecols=['trip_id', 'stop_id'])
         trips = pd.read_csv(f'{TEMP_DIR}/trips.txt', usecols=['route_id', 'trip_id', 'service_id', 'trip_headsign'])
         routes = pd.read_csv(f'{TEMP_DIR}/routes.txt', usecols=['route_id', 'route_short_name', 'route_long_name'])
 
-        print("✅ GTFS carregado com sucesso!")
+        print("✅ GTFS loaded successfully!")
         
-        # Limpeza (Opcional): Remover arquivos temporários para economizar espaço
+        # Cleanup (Optional)
         shutil.rmtree(TEMP_DIR) 
         
         return stops, stop_times, trips, routes
 
     except Exception as e:
-        print(f"❌ Erro ao processar arquivos: {e}")
-        # Se o zip estiver corrompido, removemos para baixar de novo na próxima
+        print(f"❌ Error processing files: {e}")
         if os.path.exists(ZIP_FILENAME):
             os.remove(ZIP_FILENAME) 
         raise e

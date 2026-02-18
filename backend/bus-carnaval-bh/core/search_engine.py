@@ -3,94 +3,90 @@ import pandas as pd
 from services.data_manager import data_manager
 from utils.geo import haversine_np
 
-def filtrar_pontos_inativos_logic(df_pontos):
+def filter_inactive_points_logic(df_points):
     """
-    Remove paradas que estão muito próximas de um ponto inativo (interdição).
+    Core logic to filter out inactive stops (blockades).
     """
-    pontos_inativos = data_manager.inactive_points
-    if df_pontos.empty or not pontos_inativos:
-        return df_pontos
+    inactive_points = data_manager.inactive_points
+    if df_points.empty or not inactive_points:
+        return df_points
     
-    indices_remover = []
+    indices_to_remove = []
     
-    for idx, row in df_pontos.iterrows():
+    for idx, row in df_points.iterrows():
         p_lat, p_lon = row['stop_lat'], row['stop_lon']
-        # Itera sobre a lista negra de coordenadas
-        for inat_lat, inat_lon in pontos_inativos:
-            # Filtro grosso (box de ~50m) para evitar cálculo trigonométrico desnecessário
+        for inat_lat, inat_lon in inactive_points:
+            # Rough filter (~50m box) for performance optimization
             if abs(p_lat - inat_lat) < 0.0005 and abs(p_lon - inat_lon) < 0.0005:
-                # Filtro fino (Haversine real)
+                # Fine filter (Haversine)
                 dist = haversine_np(p_lat, p_lon, inat_lat, inat_lon)
-                if dist < 40: # Margem de segurança de 40 metros
-                    indices_remover.append(idx)
+                if dist < 40:
+                    indices_to_remove.append(idx)
                     break
     
-    return df_pontos.drop(indices_remover)
+    return df_points.drop(indices_to_remove)
 
-def processar_busca_rotas(lat_orig, lon_orig, lat_dest, lon_dest, raio):
+def process_route_search(lat_orig, lon_orig, lat_dest, lon_dest, radius):
     """
-    Executa a varredura espacial e cruzamento de dados de transporte.
+    Executes spatial scanning and transportation data cross-referencing.
     """
     
-    # Acesso aos dados em memória (Singleton)
+    # Access in-memory data (Singleton)
     stops = data_manager.stops
     stop_times = data_manager.stop_times
     trips = data_manager.trips
     routes = data_manager.routes
 
-    # 1. Copiar dataframe e calcular distâncias para todos os pontos
+    # 1. Copy dataframe and calculate distances for all points
     df_stops = stops.copy()
     df_stops['dist_orig'] = haversine_np(lat_orig, lon_orig, df_stops['stop_lat'], df_stops['stop_lon'])
     df_stops['dist_dest'] = haversine_np(lat_dest, lon_dest, df_stops['stop_lat'], df_stops['stop_lon'])
     
-    # Filtra pelo raio máximo
-    paradas_origem_raw = df_stops[df_stops['dist_orig'] <= raio]
-    paradas_destino_raw = df_stops[df_stops['dist_dest'] <= raio]
+    # Filter by max radius
+    stops_origin_raw = df_stops[df_stops['dist_orig'] <= radius]
+    stops_dest_raw = df_stops[df_stops['dist_dest'] <= radius]
 
-    # 2. Filtrar Inativos (Pontos bloqueados pelo Carnaval)
-    paradas_origem_validas = filtrar_pontos_inativos_logic(paradas_origem_raw)
-    paradas_destino_validas = filtrar_pontos_inativos_logic(paradas_destino_raw)
+    # 2. Filter Inactive (Carnival blockades)
+    stops_origin_valid = filter_inactive_points_logic(stops_origin_raw)
+    stops_dest_valid = filter_inactive_points_logic(stops_dest_raw)
 
-    if paradas_origem_validas.empty:
-        return {"status": "aviso", "msg": "Nenhum ponto ativo próximo à origem."}
-    if paradas_destino_validas.empty:
-        return {"status": "aviso", "msg": "Nenhum ponto ativo próximo ao destino."}
+    if stops_origin_valid.empty:
+        return {"status": "warning", "msg": "No active stops found near origin."}
+    if stops_dest_valid.empty:
+        return {"status": "warning", "msg": "No active stops found near destination."}
 
-    # 3. Cruzamento de Linhas (Lógica de Interseção)
-    # Pega os IDs das viagens que passam nesses pontos
-    trips_origem = stop_times[stop_times['stop_id'].isin(paradas_origem_validas['stop_id'])]['trip_id'].unique()
-    routes_origem = trips[trips['trip_id'].isin(trips_origem)]['route_id'].unique()
+    # 3. Line Crossing (Intersection Logic)
+    # Get trip IDs passing through these stops
+    trips_origin = stop_times[stop_times['stop_id'].isin(stops_origin_valid['stop_id'])]['trip_id'].unique()
+    routes_origin = trips[trips['trip_id'].isin(trips_origin)]['route_id'].unique()
     
-    trips_destino = stop_times[stop_times['stop_id'].isin(paradas_destino_validas['stop_id'])]['trip_id'].unique()
-    routes_destino = trips[trips['trip_id'].isin(trips_destino)]['route_id'].unique()
+    trips_dest = stop_times[stop_times['stop_id'].isin(stops_dest_valid['stop_id'])]['trip_id'].unique()
+    routes_dest = trips[trips['trip_id'].isin(trips_dest)]['route_id'].unique()
     
-    # Interseção: Quais rotas existem nas duas listas?
-    linhas_comuns_ids = np.intersect1d(routes_origem, routes_destino)
+    # Intersection: Which routes exist in both lists?
+    common_route_ids = np.intersect1d(routes_origin, routes_dest)
 
-    if len(linhas_comuns_ids) == 0:
-        return {"status": "sem_direto", "msg": "Sem ônibus direto. Tente aumentar o raio."}
+    if len(common_route_ids) == 0:
+        return {"status": "no_direct", "msg": "No direct bus found. Try increasing the radius."}
 
-    # 4. Refinar Pontos Sugeridos (EVITAR A MANCHA AZUL)
-    # Agora que sabemos as linhas comuns, vamos pegar apenas os pontos dessas linhas
-    # que estão mais próximos do usuário.
+    # 4. Refine Suggested Points (AVOID THE BLUE BLOB)
+    # Filter stops serving the found lines
+    common_trips = trips[trips['route_id'].isin(common_route_ids)]['trip_id'].unique()
+    valid_stop_ids = stop_times[stop_times['trip_id'].isin(common_trips)]['stop_id'].unique()
     
-    # Filtra paradas que servem as linhas encontradas
-    trips_comuns = trips[trips['route_id'].isin(linhas_comuns_ids)]['trip_id'].unique()
-    stops_validos_ids = stop_times[stop_times['trip_id'].isin(trips_comuns)]['stop_id'].unique()
-    
-    # Seleciona apenas os top 5 pontos mais próximos que servem essas linhas
-    sugestao_origem = paradas_origem_validas[paradas_origem_validas['stop_id'].isin(stops_validos_ids)].sort_values('dist_orig').head(5)
-    sugestao_destino = paradas_destino_validas[paradas_destino_validas['stop_id'].isin(stops_validos_ids)].sort_values('dist_dest').head(5)
+    # Select top 5 closest stops serving these lines
+    suggestion_origin = stops_origin_valid[stops_origin_valid['stop_id'].isin(valid_stop_ids)].sort_values('dist_orig').head(5)
+    suggestion_dest = stops_dest_valid[stops_dest_valid['stop_id'].isin(valid_stop_ids)].sort_values('dist_dest').head(5)
 
-    # 5. Formatar Resultado Final
-    info_linhas = routes[routes['route_id'].isin(linhas_comuns_ids)][['route_short_name', 'route_long_name']]
+    # 5. Format Final Result
+    lines_info = routes[routes['route_id'].isin(common_route_ids)][['route_short_name', 'route_long_name']]
     
     return {
-        "status": "sucesso",
-        "qtd": len(info_linhas),
-        "linhas": info_linhas.to_dict(orient='records'),
-        "pontos_sugeridos": {
-            "origem": sugestao_origem[['stop_name', 'stop_lat', 'stop_lon', 'dist_orig']].to_dict(orient='records'),
-            "destino": sugestao_destino[['stop_name', 'stop_lat', 'stop_lon', 'dist_dest']].to_dict(orient='records')
+        "status": "success",
+        "qty": len(lines_info),
+        "lines": lines_info.to_dict(orient='records'),
+        "suggested_points": {
+            "origin": suggestion_origin[['stop_name', 'stop_lat', 'stop_lon', 'dist_orig']].to_dict(orient='records'),
+            "destination": suggestion_dest[['stop_name', 'stop_lat', 'stop_lon', 'dist_dest']].to_dict(orient='records')
         }
     }

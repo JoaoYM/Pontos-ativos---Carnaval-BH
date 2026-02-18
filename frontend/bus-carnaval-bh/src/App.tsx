@@ -1,48 +1,30 @@
 import React, { useState } from 'react';
-import { 
-  CssBaseline, 
-  Container, 
-  Typography, 
-  Box, 
-  Paper, 
-  TextField, 
-  Button, 
-  Stack, 
-  Chip, 
-  CircularProgress, 
-  Alert, 
-  InputAdornment,
-  FormControlLabel,
-  Switch,
-  Fade,
-  Divider
-} from '@mui/material';
-
-// Ícones
-import SearchIcon from '@mui/icons-material/Search';
-import LocationOnIcon from '@mui/icons-material/LocationOn';
-import DirectionsBusIcon from '@mui/icons-material/DirectionsBus';
-import MapIcon from '@mui/icons-material/Map';
-
-// Componentes e Serviços
+import { CssBaseline, Box } from '@mui/material';
 import Map from './components/Map';
+import SearchForm from './components/SearchForm';
 import { getCoordinates } from './services/geocoding';
 
 const RAIOS_DE_BUSCA = [400, 800, 1200, 2000]; 
 
 function App() {
-  // --- ESTADOS (Sem alterações na lógica) ---
   const [originText, setOriginText] = useState('');
   const [destText, setDestText] = useState('');
+  
   const [originCoords, setOriginCoords] = useState<[number, number] | null>(null);
   const [destCoords, setDestCoords] = useState<[number, number] | null>(null);
+  
   const [busOptions, setBusOptions] = useState<any[]>([]);
-  const [validStops, setValidStops] = useState<any[]>([]);
+  const [stopsOrigin, setStopsOrigin] = useState<any[]>([]);
+  const [stopsDest, setStopsDest] = useState<any[]>([]);
+
+  // Novo Estado: Rota a Pé
+  const [walkingPath, setWalkingPath] = useState<[number, number][]>([]);
+
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'info' | 'warning' | 'error', text: string } | null>(null);
   const [showInactivePoints, setShowInactivePoints] = useState(false);
 
-  // --- LÓGICA DE BUSCA (Sem alterações) ---
+  // --- BUSCA DE ÔNIBUS ---
   const handleSearch = async () => {
     if (!originText || !destText) {
       setStatusMsg({ type: 'warning', text: "Por favor, preencha a origem e o destino." });
@@ -51,16 +33,21 @@ function App() {
 
     setLoading(true);
     setBusOptions([]);
-    setValidStops([]);
+    setStopsOrigin([]);
+    setStopsDest([]);
+    setWalkingPath([]); // Limpa rota anterior
     setStatusMsg({ type: 'info', text: "Localizando endereços..." });
 
     try {
+      // Se o usuário digitou, geocodifica. 
+      // OBS: Se o usuário usou o botão de GPS, originText já é um endereço, então funciona igual.
+      // O ideal seria guardar as coords do GPS direto, mas para MVP isso funciona.
       const origemGeo = await getCoordinates(originText);
       const destinoGeo = await getCoordinates(destText);
 
       if (!origemGeo || !destinoGeo) {
         setLoading(false);
-        setStatusMsg({ type: 'error', text: "Endereço não encontrado. Tente ser mais específico (ex: 'Praça Sete, Centro')." });
+        setStatusMsg({ type: 'error', text: "Endereço não encontrado." });
         return;
       }
 
@@ -86,14 +73,11 @@ function App() {
 
         if (data.status === 'sucesso' && data.linhas.length > 0) {
           setBusOptions(data.linhas);
-          const pontosMapeados = [
-            ...data.pontos_sugeridos.origem,
-            ...data.pontos_sugeridos.destino
-          ];
-          setValidStops(pontosMapeados);
+          setStopsOrigin(data.pontos_sugeridos.origem);
+          setStopsDest(data.pontos_sugeridos.destino);
           raioUsado = raio;
           encontrou = true;
-          break;
+          break; 
         }
       }
 
@@ -101,157 +85,80 @@ function App() {
         const extraInfo = raioUsado > 400 ? ` (Expandimos a busca para ${raioUsado}m devido a bloqueios)` : "";
         setStatusMsg({ type: 'success', text: `Encontramos opções de ônibus${extraInfo}!` });
       } else {
-        setStatusMsg({ type: 'warning', text: "Não encontramos ônibus diretos nem expandindo a busca. Tente um local diferente." });
+        setStatusMsg({ type: 'warning', text: "Não encontramos ônibus diretos nem expandindo a busca." });
       }
 
     } catch (error) {
       console.error("Erro:", error);
-      setStatusMsg({ type: 'error', text: "Erro ao conectar com o servidor. Verifique se o backend Python está rodando." });
+      setStatusMsg({ type: 'error', text: "Erro ao conectar com o servidor." });
     } finally {
       setLoading(false);
+    }
+  };
+
+  // --- CÁLCULO DE ROTA A PÉ (OSRM) ---
+  const handleSelectStop = async (stop: any) => {
+    if (!originCoords) return;
+
+    setStatusMsg({ type: 'info', text: `Calculando caminhada até ${stop.stop_name}...` });
+
+    try {
+      // OSRM usa Lon,Lat (Leaflet usa Lat,Lon)
+      const start = `${originCoords[1]},${originCoords[0]}`;
+      const end = `${stop.stop_lon},${stop.stop_lat}`;
+      
+      const url = `http://router.project-osrm.org/route/v1/walking/${start};${end}?overview=full&geometries=geojson`;
+      
+      const response = await fetch(url);
+      const data = await response.json();
+
+      if (data.routes && data.routes.length > 0) {
+        const coordinates = data.routes[0].geometry.coordinates;
+        // Converter GeoJSON [lon, lat] para Leaflet [lat, lon]
+        const leafletCoords = coordinates.map((coord: number[]) => [coord[1], coord[0]] as [number, number]);
+        setWalkingPath(leafletCoords);
+        setStatusMsg({ type: 'success', text: `Caminhada de ${Math.round(data.routes[0].duration / 60)} min até o ponto.` });
+      }
+    } catch (error) {
+      console.error("Erro no OSRM:", error);
+      // Fallback: Linha reta se a API falhar
+      setWalkingPath([originCoords, [stop.stop_lat, stop.stop_lon]]);
+      setStatusMsg({ type: 'warning', text: "Rota detalhada indisponível. Mostrando linha reta." });
     }
   };
 
   return (
     <>
       <CssBaseline />
-      {/* Container Principal: Ocupa toda a altura da tela */}
       <Box sx={{ position: 'relative', height: '100vh', width: '100vw', overflow: 'hidden' }}>
         
-        {/* --- CAMADA DO MAPA (Fundo) --- */}
+        {/* CAMADA DO MAPA */}
         <Box sx={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 0 }}>
           <Map 
             originPos={originCoords}
             destPos={destCoords}
-            validStops={validStops}
+            pointsOrigin={stopsOrigin}
+            pointsDest={stopsDest}
             routeCoordinates={[]} 
             showInactive={showInactivePoints}
+            // Novos Props
+            onSelectStop={handleSelectStop}
+            walkingPath={walkingPath}
           />
         </Box>
 
-        {/* --- CAMADA DO FORMULÁRIO (Frente e Centralizado) --- */}
-        <Box 
-          sx={{ 
-            position: 'absolute', 
-            top: 0, left: 0, right: 0, bottom: 0, 
-            zIndex: 1, // Fica acima do mapa
-            display: 'flex', 
-            justifyContent: 'center', 
-            alignItems: 'flex-start', // Alinha no topo para não tampar o mapa todo quando houver resultados
-            pointerEvents: 'none', // Permite clicar no mapa através desta camada transparente
-            p: 2,
-            pt: 4 // Espaço no topo
-          }}
-        >
-          {/* O Paper do formulário reativa os eventos de mouse */}
-          <Paper 
-            elevation={6} 
-            sx={{ 
-              p: 3, 
-              borderRadius: 3, 
-              width: '100%', 
-              maxWidth: '500px', // Largura máxima do card
-              pointerEvents: 'auto', // Reativa cliques no formulário
-              backdropFilter: 'blur(10px)', // Efeito de vidro fosco (opcional, moderno)
-              backgroundColor: 'rgba(255, 255, 255, 0.95)' 
-            }}
-          >
-            
-            {/* Cabeçalho */}
-            <Box sx={{ mb: 2, textAlign: 'center' }}>
-              <Typography variant="h5" component="h1" sx={{ fontWeight: 'bold', color: '#1976d2', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1 }}>
-                Mobilidade Carnaval BH <span style={{fontSize: '1.5rem'}}>🎭</span>
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Planeje sua rota e fuja dos blocos!
-              </Typography>
-            </Box>
-
-            {/* Formulário */}
-            <Stack spacing={2}>
-              <TextField 
-                label="Onde você está?" 
-                variant="outlined" 
-                size="small"
-                fullWidth 
-                value={originText}
-                onChange={(e) => setOriginText(e.target.value)}
-                placeholder="Ex: Praça da Liberdade"
-                InputProps={{ startAdornment: (<InputAdornment position="start"><LocationOnIcon color="success" /></InputAdornment>) }}
-              />
-              <TextField 
-                label="Para onde quer ir?" 
-                variant="outlined" 
-                size="small"
-                fullWidth 
-                value={destText}
-                onChange={(e) => setDestText(e.target.value)}
-                placeholder="Ex: Mineirão"
-                InputProps={{ startAdornment: (<InputAdornment position="start"><LocationOnIcon color="error" /></InputAdornment>) }}
-              />
-              
-              <Button 
-                variant="contained" 
-                size="medium" 
-                onClick={handleSearch}
-                disabled={loading}
-                startIcon={loading ? <CircularProgress size={20} color="inherit" /> : <SearchIcon />}
-                sx={{ py: 1, fontWeight: 'bold', textTransform: 'none', fontSize: '1rem' }}
-              >
-                {loading ? 'Buscando...' : 'Buscar Ônibus'}
-              </Button>
-            </Stack>
-
-            {/* Alertas e Resultados */}
-            <Box sx={{ mt: 2 }}>
-              {statusMsg && (
-                <Fade in={true}>
-                  <Alert severity={statusMsg.type} sx={{ mb: 2, fontSize: '0.9rem' }}>{statusMsg.text}</Alert>
-                </Fade>
-              )}
-
-              {busOptions.length > 0 && (
-                <Box>
-                  <Typography variant="caption" display="block" gutterBottom sx={{fontWeight: 'bold'}}>Linhas Sugeridas:</Typography>
-                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, maxHeight: '100px', overflowY: 'auto' }}>
-                    {busOptions.map((bus, idx) => (
-                      <Chip 
-                        key={idx} 
-                        icon={<DirectionsBusIcon fontSize="small" />}
-                        label={<Typography variant="caption">{bus.route_short_name}</Typography>} 
-                        color="primary" 
-                        size="small"
-                        clickable 
-                        onClick={() => alert(`Detalhes da linha ${bus.route_long_name}`)}
-                      />
-                    ))}
-                  </Box>
-                </Box>
-              )}
-            </Box>
-            
-            {/* Toggle de Pontos Inativos */}
-            <Divider sx={{ my: 2 }} />
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: 'text.secondary' }}>
-                <MapIcon fontSize="small" />
-                <Typography variant="caption">Opções do Mapa</Typography>
-              </Box>
-              <FormControlLabel 
-                  control={
-                      <Switch 
-                          checked={showInactivePoints} 
-                          onChange={(e) => setShowInactivePoints(e.target.checked)} 
-                          color="error"
-                          size="small"
-                      />
-                  } 
-                  label={<Typography variant="caption" color="error" sx={{fontWeight: showInactivePoints ? 'bold' : 'normal'}}>Mostrar bloqueios</Typography>} 
-              />
-            </Box>
-
-          </Paper>
-        </Box>
+        {/* CAMADA DO FORMULÁRIO */}
+        <SearchForm 
+          originText={originText} setOriginText={setOriginText}
+          destText={destText} setDestText={setDestText}
+          handleSearch={handleSearch}
+          loading={loading}
+          statusMsg={statusMsg}
+          busOptions={busOptions}
+          showInactivePoints={showInactivePoints}
+          setShowInactivePoints={setShowInactivePoints}
+          onSelectBusLine={(bus) => alert(`Linha ${bus.route_short_name} selecionada (feature futura)`)}
+        />
       </Box>
     </>
   );

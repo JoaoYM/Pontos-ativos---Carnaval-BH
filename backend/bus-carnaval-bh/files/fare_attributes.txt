@@ -1,7 +1,0 @@
-fare_id,price,currency_type,payment_method,transfers,transfer_duration,agency_id
-15097,5.00,BRL,0,0,0,37926
-19096,6.25,BRL,0,,,37926
-19097,6.00,BRL,0,,,37926
-19098,6.25,BRL,0,,,39102
-19099,3.00,BRL,0,,,39102
-19100,6.00,BRL,0,,,39102

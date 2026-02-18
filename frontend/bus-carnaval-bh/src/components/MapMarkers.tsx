@@ -134,7 +134,6 @@ const MapMarkers: React.FC<MapMarkersProps> = ({
             position={[stop.stop_lat, stop.stop_lon]} 
             icon={BusBoardingIcon}
             eventHandlers={{
-                // Ao clicar no marcador, já desenha a rota no mapa interno
                 click: () => onSelectStop(stop), 
             }}
         >
@@ -150,7 +149,6 @@ const MapMarkers: React.FC<MapMarkersProps> = ({
               </Typography>
               
               <Stack direction="column" spacing={1}>
-                  {/* Botão para abrir no Google Maps */}
                   <Button 
                     size="small" 
                     variant="contained" 
@@ -163,7 +161,6 @@ const MapMarkers: React.FC<MapMarkersProps> = ({
                     Navegar (Google Maps)
                   </Button>
                   
-                  {/* Botão para ver trajeto interno (redundante ao clique, mas explícito) */}
                   <Button 
                     size="small" 
                     variant="outlined" 

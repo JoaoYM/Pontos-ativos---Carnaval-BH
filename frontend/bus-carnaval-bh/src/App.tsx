@@ -7,6 +7,7 @@ import { getCoordinates } from './services/geocoding';
 const RAIOS_DE_BUSCA = [400, 800, 1200, 2000]; 
 
 function App() {
+  // --- ESTADOS ---
   const [originText, setOriginText] = useState('');
   const [destText, setDestText] = useState('');
   
@@ -14,10 +15,12 @@ function App() {
   const [destCoords, setDestCoords] = useState<[number, number] | null>(null);
   
   const [busOptions, setBusOptions] = useState<any[]>([]);
+  
+  // Estados para os pontos sugeridos (Embarque e Desembarque)
   const [stopsOrigin, setStopsOrigin] = useState<any[]>([]);
   const [stopsDest, setStopsDest] = useState<any[]>([]);
 
-  // Novo Estado: Rota a Pé
+  // Estado: Rota a Pé (OSRM)
   const [walkingPath, setWalkingPath] = useState<[number, number][]>([]);
 
   const [loading, setLoading] = useState(false);
@@ -35,19 +38,16 @@ function App() {
     setBusOptions([]);
     setStopsOrigin([]);
     setStopsDest([]);
-    setWalkingPath([]); // Limpa rota anterior
+    setWalkingPath([]);
     setStatusMsg({ type: 'info', text: "Localizando endereços..." });
 
     try {
-      // Se o usuário digitou, geocodifica. 
-      // OBS: Se o usuário usou o botão de GPS, originText já é um endereço, então funciona igual.
-      // O ideal seria guardar as coords do GPS direto, mas para MVP isso funciona.
       const origemGeo = await getCoordinates(originText);
       const destinoGeo = await getCoordinates(destText);
 
       if (!origemGeo || !destinoGeo) {
         setLoading(false);
-        setStatusMsg({ type: 'error', text: "Endereço não encontrado." });
+        setStatusMsg({ type: 'error', text: "Endereço não encontrado. Tente ser mais específico." });
         return;
       }
 
@@ -65,16 +65,17 @@ function App() {
           lon_orig: origemGeo.lon.toString(),
           lat_dest: destinoGeo.lat.toString(),
           lon_dest: destinoGeo.lon.toString(),
-          raio: raio.toString()
+          radius: raio.toString() // Mudou de 'raio' para 'radius'
         });
 
-        const response = await fetch(`http://localhost:5000/api/rotas?${params}`);
+        const response = await fetch(`http://localhost:5000/api/routes?${params}`);
         const data = await response.json();
 
-        if (data.status === 'sucesso' && data.linhas.length > 0) {
-          setBusOptions(data.linhas);
-          setStopsOrigin(data.pontos_sugeridos.origem);
-          setStopsDest(data.pontos_sugeridos.destino);
+        if (data.status === 'success' && data.lines.length > 0) {
+          setBusOptions(data.lines);
+          setStopsOrigin(data.suggested_points.origin);
+          setStopsDest(data.suggested_points.destination);
+          
           raioUsado = raio;
           encontrou = true;
           break; 
@@ -117,11 +118,11 @@ function App() {
         // Converter GeoJSON [lon, lat] para Leaflet [lat, lon]
         const leafletCoords = coordinates.map((coord: number[]) => [coord[1], coord[0]] as [number, number]);
         setWalkingPath(leafletCoords);
-        setStatusMsg({ type: 'success', text: `Caminhada de ${Math.round(data.routes[0].duration / 60)} min até o ponto.` });
+        setStatusMsg({ type: 'success', text: `Caminhe até o ponto.` });
       }
     } catch (error) {
       console.error("Erro no OSRM:", error);
-      // Fallback: Linha reta se a API falhar
+      // Fallback: Linha reta
       setWalkingPath([originCoords, [stop.stop_lat, stop.stop_lon]]);
       setStatusMsg({ type: 'warning', text: "Rota detalhada indisponível. Mostrando linha reta." });
     }
@@ -141,7 +142,7 @@ function App() {
             pointsDest={stopsDest}
             routeCoordinates={[]} 
             showInactive={showInactivePoints}
-            // Novos Props
+            // Props para rota a pé
             onSelectStop={handleSelectStop}
             walkingPath={walkingPath}
           />
